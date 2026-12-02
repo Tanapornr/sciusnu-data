@@ -90,14 +90,14 @@ document.addEventListener('click',event=>{
 window.addEventListener('popstate',afterNavigation);
 async function readJson(url){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);try{const response=await fetch(url,{signal:controller.signal,cache:'no-store'});if(!response.ok)throw new Error('อ่านข้อมูลไม่สำเร็จ ('+response.status+')');return await response.json();}finally{clearTimeout(timer);}}
 let queryCounter=0;
-function readSheet(sheet){return new Promise((resolve,reject)=>{
+function readSheet(sheet,range){return new Promise((resolve,reject)=>{
   const callback='sheetData_'+Date.now()+'_'+queryCounter++,script=document.createElement('script');
   const cleanup=()=>{window[callback]=()=>{};script.remove();clearTimeout(timer);setTimeout(()=>delete window[callback],30000);};
   const timer=setTimeout(()=>{cleanup();reject(new Error('อ่านชีตไม่สำเร็จ'));},15000);
   window[callback]=response=>{cleanup();if(response.status==='error'||!response.table?.rows)return reject(new Error('ชีตยังไม่เปิดให้อ่านผ่านเว็บ'));resolve(response.table.rows.map(row=>(row.c||[]).map(cell=>cell?.f??cell?.v??'')));};
   script.onerror=()=>{cleanup();reject(new Error('ชีตยังไม่เปิดให้อ่านผ่านเว็บ'));};
   const config=window.ADVISOR_CONFIG,url=new URL('https://docs.google.com/spreadsheets/d/'+encodeURIComponent(config.spreadsheetId)+'/gviz/tq');
-  url.searchParams.set('_',Date.now());url.searchParams.set('sheet',sheet);url.searchParams.set('headers','0');url.searchParams.set('tqx','out:json;responseHandler:'+callback);script.src=url.href;document.head.appendChild(script);
+  if(range)url.searchParams.set('range',range);url.searchParams.set('_',Date.now());url.searchParams.set('sheet',sheet);url.searchParams.set('headers','0');url.searchParams.set('tqx','out:json;responseHandler:'+callback);script.src=url.href;document.head.appendChild(script);
 });}
 function applyData(payload,source){model=AdvisorCore.normalize(payload);mode=source;refreshed=payload.fetchedAt?new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Bangkok'}).format(new Date(payload.fetchedAt)):'ไม่ระบุ';}
 let syncing=false,liveSignature='';
@@ -105,7 +105,8 @@ async function syncLive(){
   const config=window.ADVISOR_CONFIG;if(!config.tryLiveSheet||syncing)return false;
   syncing=true;
   try{
-    const [data,schedule]=await Promise.all([readSheet(config.dataSheet),readSheet(config.scheduleSheet)]);
+    const [data,schedule,scheduleHeaders]=await Promise.all([readSheet(config.dataSheet),readSheet(config.scheduleSheet),readSheet(config.scheduleSheet,'A1:ZZ3')]);
+    for(let i=0;i<scheduleHeaders.length;i++)schedule[i]=scheduleHeaders[i];
     const header=data.findIndex(row=>AdvisorCore.nameKey(row[0])===AdvisorCore.nameKey('ชื่อ-สกุล'));
     if(header<0)throw new Error('ไม่พบหัวข้อมูล');
     const nonempty=schedule.findIndex(row=>row.some(value=>String(value).trim()));
