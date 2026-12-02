@@ -67,7 +67,7 @@
       if (scheduleMap.has(key)) scheduleMap.set(key, null); // Ambiguous names must not borrow a schedule.
       else scheduleMap.set(key, row);
     }
-    const advisors = payload.data.slice(1).flatMap((row, index) => {
+    const entries = payload.data.slice(1).flatMap((row, index) => {
       if (!present(row[0])) return [];
       const matched = scheduleMap.get(nameKey(row[0]));
       const projects = [7, 9, 11].flatMap(i => present(row[i]) || present(row[i + 1]) ? [{th: present(row[i]) ? clean(row[i]) : '', en: present(row[i+1]) ? clean(row[i+1]) : ''}] : []);
@@ -79,6 +79,21 @@
           return [{label: clean(label), status: matched ? status(matched[i+1]) : 'unknown'}];
         }), scheduleMatched: !!matched}];
     });
+    const grouped = new Map();
+    const unique = (items, key = nameKey) => [...new Map(items.map(item => [key(item), item])).values()];
+    for (const entry of entries) {
+      const key = JSON.stringify([nameKey(entry.name), nameKey(entry.branch)]);
+      const existing = grouped.get(key);
+      if (!existing) {
+        entry.expertise = unique(entry.expertise);
+        grouped.set(key, entry);
+      } else {
+        existing.expertise = unique([...existing.expertise, ...entry.expertise]);
+        existing.emails = unique([...existing.emails, ...entry.emails], email => email.toLowerCase());
+        existing.projects = unique([...existing.projects, ...entry.projects], project => JSON.stringify([nameKey(project.th), nameKey(project.en)]));
+      }
+    }
+    const advisors = [...grouped.values()];
     return {advisors, branches: [...new Set(advisors.map(a => a.branch))], scheduleTitle: clean(rows[0]?.[0]), fetchedAt: payload.fetchedAt || ''};
   }
   function outlookCompose(advisor) {
@@ -88,3 +103,4 @@
   root.AdvisorCore = {normalize, nameKey, status, outlookCompose, branchSlug, searchDirectory};
   if (typeof module !== 'undefined') module.exports = root.AdvisorCore;
 })(typeof window !== 'undefined' ? window : globalThis);
+
