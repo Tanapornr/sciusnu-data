@@ -93,15 +93,46 @@ let queryCounter=0;
 function readSheet(sheet){return new Promise((resolve,reject)=>{
   const callback='sheetData_'+Date.now()+'_'+queryCounter++,script=document.createElement('script');
   const cleanup=()=>{window[callback]=()=>{};script.remove();clearTimeout(timer);setTimeout(()=>delete window[callback],30000);};
-  const timer=setTimeout(()=>{cleanup();reject(new Error('อ่านชีตไม่สำเร็จ'));},4000);
+  const timer=setTimeout(()=>{cleanup();reject(new Error('อ่านชีตไม่สำเร็จ'));},15000);
   window[callback]=response=>{cleanup();if(response.status==='error'||!response.table?.rows)return reject(new Error('ชีตยังไม่เปิดให้อ่านผ่านเว็บ'));resolve(response.table.rows.map(row=>(row.c||[]).map(cell=>cell?.f??cell?.v??'')));};
   script.onerror=()=>{cleanup();reject(new Error('ชีตยังไม่เปิดให้อ่านผ่านเว็บ'));};
   const config=window.ADVISOR_CONFIG,url=new URL('https://docs.google.com/spreadsheets/d/'+encodeURIComponent(config.spreadsheetId)+'/gviz/tq');
-  url.searchParams.set('sheet',sheet);url.searchParams.set('headers','0');url.searchParams.set('tqx','out:json;responseHandler:'+callback);script.src=url.href;document.head.appendChild(script);
+  url.searchParams.set('_',Date.now());url.searchParams.set('sheet',sheet);url.searchParams.set('headers','0');url.searchParams.set('tqx','out:json;responseHandler:'+callback);script.src=url.href;document.head.appendChild(script);
 });}
 function applyData(payload,source){model=AdvisorCore.normalize(payload);mode=source;refreshed=payload.fetchedAt?new Intl.DateTimeFormat('th-TH',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Bangkok'}).format(new Date(payload.fetchedAt)):'ไม่ระบุ';}
-async function syncLive(){const config=window.ADVISOR_CONFIG;if(!config.tryLiveSheet)return false;try{const [data,schedule]=await Promise.all([readSheet(config.dataSheet),readSheet(config.scheduleSheet)]);const header=data.findIndex(row=>AdvisorCore.nameKey(row[0])===AdvisorCore.nameKey('ชื่อ-สกุล'));if(header<0)throw new Error('ไม่พบหัวข้อมูล');const nonempty=schedule.findIndex(row=>row.some(value=>String(value).trim()));applyData({data:data.slice(header),schedule:schedule.slice(Math.max(0,nonempty)),fetchedAt:new Date().toISOString()},'live');return true;}catch{return false;}}
+let syncing=false,liveSignature='';
+async function syncLive(){
+  const config=window.ADVISOR_CONFIG;if(!config.tryLiveSheet||syncing)return false;
+  syncing=true;
+  try{
+    const [data,schedule]=await Promise.all([readSheet(config.dataSheet),readSheet(config.scheduleSheet)]);
+    const header=data.findIndex(row=>AdvisorCore.nameKey(row[0])===AdvisorCore.nameKey('ชื่อ-สกุล'));
+    if(header<0)throw new Error('ไม่พบหัวข้อมูล');
+    const nonempty=schedule.findIndex(row=>row.some(value=>String(value).trim()));
+    const payload={data:data.slice(header),schedule:schedule.slice(Math.max(0,nonempty))};
+    const signature=JSON.stringify(payload);
+    if(signature===liveSignature)return false;
+    applyData({...payload,fetchedAt:new Date().toISOString()},'live');liveSignature=signature;return true;
+  }catch(error){console.warn('Sheet sync failed; keeping last available data.',error.message);return false;}
+  finally{syncing=false;}
+}
+async function refreshLive(){
+  if(document.hidden)return;
+  const focused=document.activeElement,fieldId=focused?.id,selection=focused?.selectionStart;
+  const branchQuery=$('#search-advisor')?.value;
+  if(!await syncLive())return;
+  const scroll=window.scrollY;render();
+  if(branchQuery!==undefined&&$('#search-advisor')){$('#search-advisor').value=branchQuery;$('#search-advisor').dispatchEvent(new Event('input'));}
+  const field=fieldId&&document.getElementById(fieldId);
+  if(field){field.focus({preventScroll:true});if(typeof selection==='number')try{field.setSelectionRange(selection,selection);}catch{}}
+  window.scrollTo(0,scroll);
+}
+setInterval(refreshLive,30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshLive();});
+window.addEventListener('online',refreshLive);
+window.addEventListener('focus',refreshLive);
 async function load(){applyData(await readJson(window.ADVISOR_CONFIG.snapshotUrl),'snapshot');}
 window.addEventListener('hashchange',()=>{if(location.hash.startsWith('#/'))afterNavigation();});
-load().then(()=>{render();syncLive().then(changed=>{if(changed)render();});}).catch(error=>{$('#main').innerHTML='<div class="container info-page"><h1>ยังโหลดข้อมูลไม่ได้</h1><p>'+esc(error.message)+'</p><p>กรุณาตรวจการเชื่อมต่อและไฟล์ข้อมูล</p><button class="btn" id="retry">ลองอีกครั้ง</button></div>';$('#retry').addEventListener('click',()=>location.reload());});
+load().then(()=>{render();refreshLive();}).catch(error=>{$('#main').innerHTML='<div class="container info-page"><h1>ยังโหลดข้อมูลไม่ได้</h1><p>'+esc(error.message)+'</p><p>กรุณาตรวจการเชื่อมต่อและไฟล์ข้อมูล</p><button class="btn" id="retry">ลองอีกครั้ง</button></div>';$('#retry').addEventListener('click',()=>location.reload());});
 })();
+
